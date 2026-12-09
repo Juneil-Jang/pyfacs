@@ -1,0 +1,19 @@
+# Python caches / build artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Local run outputs (never commit results)
+output_e2e_*/
+Output_pyfacs_*/
+Output_Result_*/
+output/
+
+# Data / metadata stay local
+data/
+metadata/
+*.fcs
