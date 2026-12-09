@@ -23,7 +23,9 @@ def resolve_data_dir(data_dir: str | Path) -> list[Path]:
         raise NotADirectoryError(f"Not a folder: {p}")
     files = [f for f in p.iterdir()
              if f.is_file() and f.suffix.lower() == ".fcs"]
-    return sorted(files)
+    # Sort by name (ordinal), not Path: WindowsPath ordering is
+    # case-insensitive, which would change file order per OS.
+    return sorted(files, key=lambda f: f.name)
 
 
 def _match_filenames(csv_names: pd.Series, actual: list[str]) -> pd.Series:
