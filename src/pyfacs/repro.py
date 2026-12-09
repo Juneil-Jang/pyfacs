@@ -21,7 +21,10 @@ def set_global_seed(seed: int, single_thread: bool = True):
         torch.manual_seed(seed)
         if single_thread:
             torch.set_num_threads(1)
-            torch.set_num_interop_threads(1)
+            try:
+                torch.set_num_interop_threads(1)
+            except RuntimeError:
+                pass  # already set / parallel work started (2nd call)
     except ImportError:
         pass
     if single_thread:

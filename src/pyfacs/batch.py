@@ -4,7 +4,8 @@ Why not CytoNorm self-alignment here:
 - CytoNorm is R-only and assumes clustering is batch-invariant.
 - When biology differs per batch it over-corrects.
 - Harmony corrects in PCA space per-cluster and is the standard
-  no-reference method; harmonypy ships Win/Mac/Linux wheels.
+  no-reference method. harmonypy is pinned <0.2 (pure-Python wheel):
+  harmonypy 2.x ships only macOS/Linux wheels, so Windows installs fail.
 """
 
 from __future__ import annotations
