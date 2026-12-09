@@ -25,4 +25,18 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -e ".[dev]"
       - name: Run tests (synthetic data only; no real FCS files needed)
-        run: python -m pytest -q
+        shell: python
+        run: |
+          import subprocess, sys
+          r = subprocess.run([sys.executable, "-m", "pytest", "-q"], capture_output=True, text=True)
+          sys.stdout.write(r.stdout)
+          sys.stderr.write(r.stderr)
+          lines = (r.stdout + r.stderr).splitlines()
+          # Surface failures as annotations (readable without opening raw logs)
+          for line in lines:
+              if line.startswith(("FAILED", "ERROR")):
+                  print(f"::error::{line}")
+          for line in lines[-30:]:
+              msg = line.replace("%", "%25")
+              print(f"::error::pytest-tail: {msg}")
+          sys.exit(r.returncode)
