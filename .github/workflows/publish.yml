@@ -7,6 +7,10 @@ name: Publish to PyPI
 on:
   release:
     types: [published]
+  push:
+    tags:
+      - "v*.*.*"          # -> PyPI (e.g. v0.1.0)
+      - "test-v*"         # -> TestPyPI dry run (e.g. test-v0.1.0)
   workflow_dispatch:
     inputs:
       target:
@@ -60,7 +64,9 @@ jobs:
 
   publish-testpypi:
     name: Publish to TestPyPI
-    if: github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi'
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.target == 'testpypi') ||
+      startsWith(github.ref, 'refs/tags/test-v')
     needs: build
     runs-on: ubuntu-latest
     environment:
@@ -79,7 +85,10 @@ jobs:
 
   publish-pypi:
     name: Publish to PyPI
-    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi')
+    if: >-
+      github.event_name == 'release' ||
+      (github.event_name == 'workflow_dispatch' && inputs.target == 'pypi') ||
+      (startsWith(github.ref, 'refs/tags/v') && !startsWith(github.ref, 'refs/tags/test-'))
     needs: build
     runs-on: ubuntu-latest
     environment:
