@@ -2,6 +2,21 @@
 name = "pyfacs"
 version = "0.1.0"
 description = "Minimal-dependency FACS analysis: FlowKit + scanpy + harmonypy + Streamlit"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [{name = "Juneil Jang"}]
+keywords = ["facs", "flow-cytometry", "streamlit", "scanpy", "cytometry"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Science/Research",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
 requires-python = ">=3.10,<3.13"
 dependencies = [
   "streamlit>=1.32",
@@ -19,8 +34,16 @@ dependencies = [
   "seaborn>=0.12",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Juneil-Jang/pyfacs"
+Repository = "https://github.com/Juneil-Jang/pyfacs"
+Issues = "https://github.com/Juneil-Jang/pyfacs/issues"
+
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+
+[project.scripts]
+pyfacs = "pyfacs.cli:main"
 
 [build-system]
 requires = ["setuptools>=61"]

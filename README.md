@@ -12,7 +12,19 @@ Local-only Streamlit app. No data leaves the machine. No FlowJo needed.
 
 ## Installation
 
-### Easiest: one-click launcher (no terminal commands to memorize)
+### From PyPI (recommended once published)
+```bash
+pipx install pyfacs     # isolated app install, no venv management
+pyfacs                  # launches the app; extra args go to `streamlit run`
+
+# or, inside an activated virtual environment:
+pip install pyfacs
+pyfacs                  # equivalently: python -m pyfacs
+```
+> Note: the PyPI package is published from `v0.1.0` onward; until the
+> first release is live, use the one-click launcher / source install below.
+
+### Easiest from source: one-click launcher (no terminal commands to memorize)
 Clone or download this repo, then double-click the launcher for your OS:
 
 | OS | Double-click | First run |
@@ -81,10 +93,14 @@ pip install -e .
 ## Usage
 
 ### 1. Run the app
-From the `pyfacs` folder, with `.venv` activated:
+Installed from PyPI: just run `pyfacs` (or `python -m pyfacs`) anywhere.
 
+From a source checkout (with `.venv` activated):
 ```bash
-streamlit run app.py
+pyfacs                  # installed console command, preferred
+# equivalents:
+streamlit run app.py    # repo-root shim -> src/pyfacs/app.py
+./run_pyfacs.sh         # Linux one-click launcher (see Installation)
 ```
 
 Your browser opens http://localhost:8501 (if port 8501 is busy:
@@ -184,3 +200,26 @@ Headless end-to-end (this workspace layout only, real data):
 | "Batch correction BLOCKED" | Batch is fully confounded with Group — fix metadata or uncheck correction |
 | Port 8501 already in use | `streamlit run app.py --server.port 8502` |
 | Windows: pip fails building a package | Install Microsoft C++ Build Tools once, then retry |
+
+---
+
+## Releasing (maintainers)
+Publishing uses [Trusted Publishing](https://docs.pypi.org/trusted-publishers/)
+(OIDC — no stored API token). One-time setup:
+
+1. Create accounts (with 2FA) on [pypi.org](https://pypi.org/account/register/)
+   and optionally [test.pypi.org](https://test.pypi.org/account/register/).
+2. On each index, register a **pending publisher** for project `pyfacs`:
+   owner `Juneil-Jang`, repository `pyfacs`, workflow `publish.yml`,
+   environment `pypi` (resp. `testpypi`).
+3. In GitHub repo **Settings → Environments**, create environments
+   `pypi` and `testpypi` (optionally require reviewer approval).
+
+Then:
+- **Dry run**: Actions → *Publish to PyPI* → Run workflow → target
+  `testpypi`. Verify in a clean venv:
+  `pip install --index-url https://test.pypi.org/simple/ --extra-index-url https://pypi.org/simple pyfacs`
+- **Release**: bump `version` in `pyproject.toml`, commit, create a
+  GitHub Release with tag `vX.Y.Z` — the workflow tests, builds, and
+  publishes to PyPI automatically. PyPI uploads are immutable
+  (yank-only), so never reuse a version number.

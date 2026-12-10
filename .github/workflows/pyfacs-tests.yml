@@ -40,3 +40,5 @@ jobs:
               msg = line.replace("%", "%25")
               print(f"::error::pytest-tail: {msg}")
           sys.exit(r.returncode)
+      - name: Smoke test (bundled app serves HTTP)
+        run: python tests/smoke_app.py
