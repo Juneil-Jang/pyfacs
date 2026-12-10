@@ -12,6 +12,19 @@ Local-only Streamlit app. No data leaves the machine. No FlowJo needed.
 
 ## Installation
 
+### Easiest: one-click launcher (no terminal commands to memorize)
+Clone or download this repo, then double-click the launcher for your OS:
+
+| OS | Double-click | First run |
+|---|---|---|
+| Windows | `RUN_pyfacs.bat` | Finds Python 3.10–3.12, creates `.venv`, installs, opens the app |
+| macOS | `RUN_pyfacs.command` | Same (right-click → Open if Gatekeeper blocks it once) |
+| Linux | `./run_pyfacs.sh` | Same, from a terminal in this folder |
+
+Subsequent double-clicks skip installation and start the app directly
+(browser opens at http://localhost:8501). Close the launcher window to
+stop. The manual steps below do exactly what the launcher automates.
+
 ### Prerequisites
 - **Python 3.10 – 3.12** (3.13+ is not supported yet: some wheels in the
   scanpy stack are not published for it). Check with `python --version`

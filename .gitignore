@@ -1,4 +1,5 @@
 # Python caches / build artifacts
+.venv/
 __pycache__/
 *.py[cod]
 .pytest_cache/
