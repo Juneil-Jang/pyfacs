@@ -10,7 +10,9 @@ def build_anndata(df: pd.DataFrame, marker_cols: list[str], obs: pd.DataFrame):
     import anndata as ad
 
     X = df[marker_cols].to_numpy(dtype=np.float32)
-    return ad.AnnData(X=X, obs=obs.reset_index(drop=True),
+    observations = obs.reset_index(drop=True)
+    observations.index = observations.index.astype(str)
+    return ad.AnnData(X=X, obs=observations,
                       var=pd.DataFrame(index=marker_cols))
 
 
@@ -23,6 +25,7 @@ def run_pipeline(
     use_harmony: bool = False,
     harmony_key: str = "batch",
     do_cluster: bool = True,
+    embedding: bool = True,
 ):
     import scanpy as sc
 
@@ -36,8 +39,11 @@ def run_pipeline(
         rep = "X_pca_harmony"
     else:
         rep = "X_pca"
+    if not (do_cluster or embedding):
+        return adata
     sc.pp.neighbors(adata, n_neighbors=n_neighbors, use_rep=rep, random_state=seed)
     if do_cluster:
-        sc.tl.leiden(adata, resolution=resolution, random_state=seed, key_added="cluster")
-    sc.tl.umap(adata, random_state=seed)
+        sc.tl.leiden(adata, flavor="leidenalg", resolution=resolution, random_state=seed, key_added="cluster")
+    if embedding:
+        sc.tl.umap(adata, random_state=seed)
     return adata

@@ -29,16 +29,16 @@ fi
 # shellcheck disable=SC1091
 source ".venv/bin/activate"
 
-if [ ! -f ".venv/.pyfacs_ready" ]; then
+if [ ! -f ".venv/.pyfacs_030_ready" ]; then
     echo "Installing PyFACS - first run only, may take a few minutes..."
     python -m pip install --upgrade pip
-    python -m pip install -e . || { echo "[ERROR] Install failed - see messages above."; read -r _; exit 1; }
-    touch ".venv/.pyfacs_ready"
+    python -m pip install -c constraints.txt -e . || { echo "[ERROR] Install failed - see messages above."; read -r _; exit 1; }
+    touch ".venv/.pyfacs_030_ready"
 fi
 
 echo "Starting PyFACS - your browser opens at http://localhost:8501"
 echo "Close this Terminal window to stop the app."
-streamlit run app.py
+pyfacs
 
 echo "PyFACS stopped. Press Enter to close..."
 read -r _

@@ -1,0 +1,3 @@
+include constraints.txt RUN_pyfacs.bat RUN_pyfacs.command run_pyfacs.sh app.py
+include tests/*.py
+include docs/SPRINT2_VALIDATION_REPORT.md

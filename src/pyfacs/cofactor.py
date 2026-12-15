@@ -2,7 +2,7 @@
 
 Original R pipeline required a hand-picked global coFactor (e.g. 7000).
 Here we scan candidates and pick the one maximizing median 2-cluster
-(negative vs positive peak) separation in transformed space — Fisher-like
+(high vs low signal) separation in transformed space — Fisher-like
 criterion per marker, median across markers. Falls back to 150 (flow
 standard; CyTOF typically uses 5) when nothing separates.
 """
@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-DEFAULT_CANDIDATES = (50, 150, 500, 1500, 6000)
+DEFAULT_CANDIDATES = (50, 150, 500, 1500, 3000, 6000, 7000)
 FALLBACK = 150.0
 
 

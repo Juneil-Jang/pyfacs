@@ -34,8 +34,9 @@ def test_sample_table_preload_and_stem_match(tmp_path):
     }).to_csv(meta / "sample.details.csv", index=False)
     out = load_sample_table(meta, ["Sample_01.fcs", "Sample_02.fcs", "Extra.fcs"])
     assert list(out["FileName"]) == ["Sample_01.fcs", "Sample_02.fcs", "Extra.fcs"]
-    assert list(out["Group"]) == ["Mock", "Treated", "A"]  # unknown -> default
-    assert list(out["Batch"]) == ["1", "2", "1"]
+    assert list(out["Group"][:2]) == ["Mock", "Treated"]
+    assert list(out["Batch"][:2]) == ["1", "2"]
+    assert out.loc[2, ["Group", "Batch"]].isna().all()
 
 
 def test_sample_table_missing_returns_none(tmp_path):
@@ -76,3 +77,52 @@ def test_safe_stem_windows():
     assert safe_stem("marker. ") == "marker"  # trailing dot/space stripped
     assert safe_stem("CON") == "CON_"  # Windows reserved name
     assert safe_stem("") == "marker"
+
+
+def test_metadata_aliases_and_unused_rows(tmp_path):
+    (tmp_path / "sample.details.csv").write_text(
+        "FileName,Sample,Donor,Group,Batch,Cells per sample,Age\n"
+        "a.1,S1,001,HD,01,4,22\nb,S2,001,HD,02,3,22\nextra,S3,002,RA,01,5,35\n")
+    t = load_sample_table(tmp_path, ["a.1.FCS", "b.fcs"])
+    assert t.attrs["unused"] == ["extra"]
+    assert list(t.DonorID) == ["001", "001"]
+    assert list(t.SampleID) == ["S1", "S2"]
+    assert list(t.Batch) == ["01", "02"]
+    assert list(t.ExpectedCellCount.astype(int)) == [4, 3]
+    assert list(t.Age) == ["22", "22"]
+
+
+def test_duplicate_metadata_rejected(tmp_path):
+    (tmp_path / "sample.details.csv").write_text("FileName,Group,Batch\na,A,1\na.fcs,B,2\n")
+    with pytest.raises(ValueError, match="Duplicate"):
+        load_sample_table(tmp_path, ["a.fcs"])
+
+
+def test_event_identity_and_fast_sample():
+    from pyfacs.fcs_io import FCSFile, merge_files, sample_events
+    files = [FCSFile(f"{i}.fcs", pd.DataFrame({"X": range(n)}), {}) for i, n in enumerate([1, 10, 89])]
+    frame = merge_files(files)
+    work = sample_events(frame, 10, 42)
+    assert len(work) == 10 and work.FileName.nunique() == 3
+    assert (work.X == work.EventIndex).all()
+    pd.testing.assert_frame_equal(work, sample_events(frame, 10, 42))
+    pd.testing.assert_frame_equal(frame, sample_events(frame, 100, 42))
+    with pytest.raises(ValueError, match="Duplicate"):
+        merge_files(files + files)
+
+
+def test_channel_conflicts_and_technical_channels(tmp_path):
+    from pyfacs.inputs import prepare_panel, apply_channel_labels
+    from pyfacs.fcs_io import FCSFile
+    events = pd.DataFrame({"FSC-A": [1], "Time": [2], "FJComp-APC-A": [3]})
+    f = FCSFile("a", events.copy(), {"FJComp-APC-A": "CD8"})
+    audit, markers = prepare_panel([f], {"APC-A": "CD4"})
+    assert markers == ["CD4"] and audit.Conflict.sum() == 1
+    assert list(f.events) == ["FSC-A", "Time", "CD4"]
+    with pytest.raises(ValueError, match="Duplicate"):
+        apply_channel_labels(events, {}, {"APC-A": "X", "FSC-A": "X"})
+    with pytest.raises(ValueError, match="panel"):
+        prepare_panel([f, FCSFile("b", events.drop(columns="Time"), {})], {})
+    (tmp_path / "markers.csv").write_text("Channel,Marker\nAPC-A,X\nComp-APC-A,Y\n")
+    with pytest.raises(ValueError, match="conflict"):
+        load_marker_map(tmp_path)

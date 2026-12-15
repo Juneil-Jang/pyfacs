@@ -27,17 +27,17 @@ if not exist ".venv\Scripts\python.exe" (
 )
 call ".venv\Scripts\activate.bat"
 
-if not exist ".venv\.pyfacs_ready" (
+if not exist ".venv\.pyfacs_030_ready" (
   echo Installing PyFACS - first run only, may take a few minutes...
   python -m pip install --upgrade pip
-  python -m pip install -e .
+  python -m pip install -c constraints.txt -e .
   if errorlevel 1 goto :fail
-  type nul > ".venv\.pyfacs_ready"
+  type nul > ".venv\.pyfacs_030_ready"
 )
 
 echo Starting PyFACS - your browser opens at http://localhost:8501
 echo Close this window to stop the app.
-streamlit run app.py
+pyfacs
 pause
 exit /b 0
 

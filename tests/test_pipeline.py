@@ -94,3 +94,36 @@ def test_solid_reproducibility():
     assert np.allclose(a, b)
     log = run_log({"seed": 42}, 100, 3)
     assert log["params_hash"] and log["n_cells"] == 100
+
+
+def test_cofactor_applied_explicitly():
+    import pytest
+    from pyfacs.cofactor import DEFAULT_CANDIDATES
+    assert 7000 in DEFAULT_CANDIDATES
+    frame = pd.DataFrame({"X": [-7000, 0, 7000]})
+    out = arcsinh_transform(frame, ["X"], 7000)
+    np.testing.assert_allclose(out.X_asinh, np.arcsinh([-1., 0., 1.]))
+    for invalid in (0, -1, np.nan):
+        with pytest.raises(ValueError):
+            arcsinh_transform(frame, ["X"], invalid)
+
+
+def test_design_rank_and_balance():
+    from pyfacs.batch import design_qc
+    crossed = pd.DataFrame({"Group": list("AABB"), "Batch": list("1212")})
+    assert design_qc(crossed)["status"] == "Eligible"
+    partial = pd.concat([crossed, crossed.iloc[[0]]])
+    assert design_qc(partial)["status"] == "Review imbalance"
+    assert design_qc(crossed.iloc[[0, 3]])["status"] == "Confounded"
+    assert design_qc(crossed.assign(Batch=None))["status"] == "Unknown"
+    assert design_qc(crossed.assign(Batch=1))["status"] == "Single batch"
+    assert design_qc(crossed.assign(Group="A"))["rank"] == 2
+    disconnected = pd.DataFrame({"Group": list("ABAC"), "Batch": list("1123")})
+    assert design_qc(disconnected)["status"] == "Confounded"
+
+
+def test_knn_small_sample_baseline():
+    from pyfacs.batch import knn_batch_rate
+    z = np.arange(4).reshape(-1, 1)
+    rate, base = knn_batch_rate(z, pd.Series(["1", "1", "1", "2"]))
+    assert rate == base == 0.5

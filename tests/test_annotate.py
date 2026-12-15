@@ -21,8 +21,8 @@ def test_medians_and_labels():
     med = cluster_medians(df, ["A_asinh", "B_asinh"], lab)
     assert med.shape == (3, 2)
     labels = auto_labels(med)
-    assert labels["0"] == "A+"
-    assert labels["1"] == "B+"
+    assert labels["0"] == "A high"
+    assert labels["1"] == "B high"
 
 
 def test_merge_small():
@@ -41,15 +41,15 @@ def test_label_format_and_signature_merge():
         index=["0", "1", "2", "3", "4", "5"],
     )
     labels = auto_labels(med)
-    assert labels["0"] == "A+", labels  # single +, no doubling
-    assert labels["4"] == "B+", labels
+    assert labels["0"] == "A high", labels
+    assert labels["4"] == "B high", labels
     lab = pd.Series(["0"] * 10 + ["1"] * 20 + ["4"] * 30 + ["5"] * 40)
     merged = merge_same_signature(lab, med)
     assert set(merged) == {"1", "5"}  # same-signature absorbed into largest
     assert (merged[:10] == "1").all()
 
 
-def test_finalize_converges_no_duplicate_labels():
+def test_finalize_preserves_duplicate_signatures():
     import pandas as pd
     from pyfacs.annotate import finalize_clusters
     rng = np.random.default_rng(1)
@@ -63,4 +63,18 @@ def test_finalize_converges_no_duplicate_labels():
     })
     lab = pd.Series(["0"] * 400 + ["1"] * 400 + ["2"] * 400)
     out, med, labels = finalize_clusters(df, list(df.columns), lab, min_size=10)
-    assert len(set(labels.values())) == len(labels)  # no duplicate signatures
+    assert out.equals(lab) and len(med) == 3
+    assert "No distinctive marker" in labels.values()
+
+
+def test_cluster_tables_preserve_donor_units():
+    from pyfacs.annotate import cluster_tables
+    events = pd.DataFrame({"FileName": ["a","a","b","c"], "DonorID": ["d","d","d","e"],
+                           "ClusterID": ["1","2","1","1"]})
+    counts, prop, summary = cluster_tables(events)
+    assert counts.loc["a", "1"] == 1 and prop.loc["a", "2"] == 50
+    assert summary.loc["1", "DonorsDetected"] == 2
+    assert summary.loc["1", "TotalDonors"] == 2
+    assert np.isclose(summary.loc["1", "LargestDonorPct"], 200/3)
+    events.loc[1, "DonorID"] = None
+    assert cluster_tables(events)[2].TotalDonors.isna().all()

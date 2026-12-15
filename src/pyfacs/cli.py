@@ -36,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     env = dict(os.environ)
     env.setdefault("STREAMLIT_BROWSER_GATHER_USAGE_STATS", "false")
+    for key in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMBA_NUM_THREADS"):
+        env[key] = "1"
     cmd = [sys.executable, "-m", "streamlit", "run", str(_app_path()), *args]
     return subprocess.call(cmd, env=env)
 

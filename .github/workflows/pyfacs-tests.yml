@@ -8,6 +8,13 @@ jobs:
   pytest:
     name: pytest (${{ matrix.os }} / py${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      NUMBA_NUM_THREADS: "1"
+      MPLBACKEND: Agg
+      STREAMLIT_BROWSER_GATHER_USAGE_STATS: "false"
     strategy:
       fail-fast: false
       matrix:
@@ -19,26 +26,14 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-          cache-dependency-path: pyproject.toml
+          cache-dependency-path: |
+            pyproject.toml
+            constraints.txt
       - name: Install pyfacs
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python -m pip install -c constraints.txt -e ".[dev]"
       - name: Run tests (synthetic data only; no real FCS files needed)
-        shell: python
-        run: |
-          import subprocess, sys
-          r = subprocess.run([sys.executable, "-m", "pytest", "-q"], capture_output=True, text=True)
-          sys.stdout.write(r.stdout)
-          sys.stderr.write(r.stderr)
-          lines = (r.stdout + r.stderr).splitlines()
-          # Surface failures as annotations (readable without opening raw logs)
-          for line in lines:
-              if line.startswith(("FAILED", "ERROR")):
-                  print(f"::error::{line}")
-          for line in lines[-30:]:
-              msg = line.replace("%", "%25")
-              print(f"::error::pytest-tail: {msg}")
-          sys.exit(r.returncode)
+        run: python -m pytest -q
       - name: Smoke test (bundled app serves HTTP)
         run: python tests/smoke_app.py

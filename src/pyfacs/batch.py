@@ -1,12 +1,4 @@
-"""Batch correction: Harmony (no-ref default) + guardrails + EMD QC.
-
-Why not CytoNorm self-alignment here:
-- CytoNorm is R-only and assumes clustering is batch-invariant.
-- When biology differs per batch it over-corrects.
-- Harmony corrects in PCA space per-cluster and is the standard
-  no-reference method. harmonypy is pinned <0.2 (pure-Python wheel):
-  harmonypy 2.x ships only macOS/Linux wheels, so Windows installs fail.
-"""
+"""Design checks and batch diagnostics for measured events."""
 
 from __future__ import annotations
 
@@ -14,18 +6,32 @@ import numpy as np
 import pandas as pd
 
 
-def batch_confusion_warning(meta: pd.DataFrame, batch_col: str, group_col: str) -> str | None:
-    """Block/flag correction when Batch is fully confounded with Group."""
-    if group_col not in meta.columns:
-        return None
+def design_qc(meta: pd.DataFrame, batch_col="Batch", group_col="Group"):
+    """Assess joint estimability of all group contrasts conditional on batch."""
+    if (meta.empty or not {batch_col, group_col}.issubset(meta.columns)
+            or meta[[batch_col, group_col]].isna().any().any()):
+        return {"status": "Unknown", "rank": None, "columns": None}
     ct = pd.crosstab(meta[batch_col], meta[group_col])
-    # Each batch has exactly one group and vice versa -> confounded
-    if ((ct > 0).sum(axis=1) == 1).all() and ((ct > 0).sum(axis=0) == 1).all() and len(ct) > 1:
-        return (
-            "Batch is fully confounded with Group (each batch = one condition). "
-            "Batch correction is blocked: it would erase biology. "
-            "Treat as one batch or add a shared control."
-        )
+    design = pd.get_dummies(meta[[batch_col, group_col]].astype(str), drop_first=True, dtype=float)
+    design.insert(0, "Intercept", 1.)
+    rank = int(np.linalg.matrix_rank(design.to_numpy()))
+    if len(ct) == 1:
+        status = "Single batch"
+    elif rank < design.shape[1]:
+        status = "Confounded"
+    elif (ct.div(ct.sum(axis=1), axis=0).nunique() > 1).any():
+        status = "Review imbalance"
+    else:
+        status = "Eligible"
+    return {"status": status, "rank": rank, "columns": design.shape[1]}
+
+
+def batch_confusion_warning(meta: pd.DataFrame, batch_col: str, group_col: str) -> str | None:
+    status = design_qc(meta, batch_col, group_col)["status"]
+    if status == "Unknown":
+        return "Group and Batch must be complete for correction."
+    if status == "Confounded":
+        return "Group and batch effects cannot all be separated. No self-alignment."
     return None
 
 
@@ -73,7 +79,7 @@ def emd_per_marker(
         for i in range(len(uniq)):
             for j in range(i + 1, len(uniq)):
                 pairs.append(emd_1d(v[batches == uniq[i]], v[batches == uniq[j]]))
-        rows.append({"marker": c, "mean_batch_emd": float(np.mean(pairs)) if pairs else 0.0})
+        rows.append({"marker": c, "mean_batch_emd": float(np.mean(pairs)) if pairs else np.nan})
     return pd.DataFrame(rows)
 
 
@@ -81,21 +87,19 @@ def knn_batch_rate(
     Z: np.ndarray, batches: pd.Series, k: int = 30,
     max_cells: int = 6000, seed: int = 42,
 ) -> tuple[float, float]:
-    """Same-batch rate among kNN + perfect-mixing baseline.
-
-    Baseline = sum of squared batch proportions (what random mixing gives).
-    Returns (rate, baseline). Lower toward baseline = better integrated.
-    """
+    """Same-batch neighbours and random mixing expectation without replacement."""
     from sklearn.neighbors import NearestNeighbors
 
-    b = batches.to_numpy().astype(str)
-    rng = np.random.default_rng(seed)
-    idx = np.arange(len(b))
+    idx = np.arange(len(batches))
     if len(idx) > max_cells:
-        idx = rng.choice(idx, max_cells, replace=False)
-    nn = NearestNeighbors(n_neighbors=k + 1).fit(Z[idx])
-    _, nbr = nn.kneighbors()
-    hit = (b[idx][nbr[:, 1:]] == b[idx][:, None]).mean()
+        idx = np.random.default_rng(seed).choice(idx, max_cells, replace=False)
+    b = batches.iloc[idx].astype(str).to_numpy()
+    if len(b) < 2 or len(set(b)) < 2:
+        return np.nan, np.nan
+    nn = NearestNeighbors(n_neighbors=min(k, len(b) - 1)).fit(Z[idx])
+    # X=None already excludes self.
+    nbr = nn.kneighbors(return_distance=False)
+    hit = (b[nbr] == b[:, None]).mean()
     _, counts = np.unique(b, return_counts=True)
-    base = float(((counts / counts.sum()) ** 2).sum())
-    return float(hit), base
+    base = (counts @ (counts - 1)) / (len(b) * (len(b) - 1))
+    return float(hit), float(base)

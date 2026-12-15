@@ -1,10 +1,4 @@
-"""Interpretable clusters: few, labeled, merged.
-
-- Small clusters (< min_size) are merged into the nearest surviving cluster
-  by median-profile distance (deterministic).
-- Each cluster gets an auto label from its standout markers
-  (z-scored medians > 1 -> "CD4+CD45RO+", nothing standout -> "Undefined").
-"""
+"""Relative expression summaries. Cluster identity always comes from membership."""
 
 from __future__ import annotations
 
@@ -46,7 +40,7 @@ def auto_labels(medians: pd.DataFrame, z_thresh: float = 1.0) -> dict:
         pos = [m for m in medians.columns if z.loc[cl, m] > z_thresh]
         pos.sort(key=lambda m: -z.loc[cl, m])
         base = [m.replace("_asinh", "") for m in pos[:3]]
-        out[cl] = "+".join(base) + "+" if base else "Undefined"
+        out[cl] = " / ".join(f"{m} high" for m in base) or "No distinctive marker"
     return out
 
 
@@ -65,7 +59,7 @@ def merge_same_signature(
     counts = labels.value_counts()
     lab = labels.copy()
     for s, members in groups.items():
-        if len(members) < 2:
+        if s == "No distinctive marker" or len(members) < 2:
             continue
         keep = max(members, key=lambda c: (counts.get(c, 0), str(c)))
         for c in members:
@@ -78,23 +72,28 @@ def finalize_clusters(
     df: pd.DataFrame,
     cols: list[str],
     labels: pd.Series,
-    min_size: int,
+    min_size: int = 1,
     z_thresh: float = 1.0,
-    max_rounds: int = 5,
 ) -> tuple[pd.Series, pd.DataFrame, dict]:
-    """Size-merge then signature-merge to convergence.
-
-    Returns (final labels, medians, auto-labels). Deterministic.
-    """
-    lab = labels.reset_index(drop=True)
-    data = df.reset_index(drop=True)
-    for _ in range(max_rounds):
-        lab = merge_small_clusters(data[cols], cols, lab, min_size=min_size)
-        med = cluster_medians(data[cols], cols, lab)
-        new = merge_same_signature(lab, med, z_thresh)
-        if set(new) == set(lab) and (new.to_numpy() == lab.to_numpy()).all():
-            lab = new
-            break
-        lab = new
-    med = cluster_medians(data[cols], cols, lab)
+    """Only merge by size when explicitly requested. Labels are descriptive."""
+    lab = labels.reset_index(drop=True).copy()
+    if min_size > 1:
+        lab = merge_small_clusters(df, cols, lab, min_size)
+    med = cluster_medians(df, cols, lab)
     return lab, med, auto_labels(med, z_thresh)
+
+
+def cluster_tables(events: pd.DataFrame):
+    """Counts and percentages within analyzed files, plus donor coverage by ID."""
+    counts = pd.crosstab(events["FileName"], events["ClusterID"])
+    prop = 100 * counts.div(counts.sum(axis=1), axis=0)
+    totals = counts.sum()
+    summary = pd.DataFrame({"Cells": totals, "FrequencyPct": totals * 100 / len(events)})
+    if events.DonorID.isna().any():
+        summary[["DonorsDetected", "TotalDonors", "LargestDonorPct"]] = np.nan
+    else:
+        donors = pd.crosstab(events["DonorID"], events["ClusterID"])
+        summary["DonorsDetected"] = (donors > 0).sum()
+        summary["TotalDonors"] = len(donors)
+        summary["LargestDonorPct"] = 100 * donors.max() / totals
+    return counts, prop, summary

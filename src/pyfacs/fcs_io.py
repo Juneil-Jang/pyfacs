@@ -35,18 +35,8 @@ def _from_sample(name: str, sample) -> FCSFile:
     else:
         channels = list(df.columns)
         markers = {c: c for c in channels}
-    # de-duplicate just in case
-    if len(set(df.columns)) != len(df.columns):
-        seen: dict = {}
-        dedup = []
-        for c in df.columns:
-            if c in seen:
-                seen[c] += 1
-                dedup.append(f"{c}__{seen[c]}")
-            else:
-                seen[c] = 0
-                dedup.append(c)
-        df.columns = dedup
+    if not df.columns.is_unique:
+        raise ValueError(f"Duplicate detector names in {name}")
     return FCSFile(name=name, events=df, markers=markers)
 
 
@@ -75,9 +65,32 @@ def read_fcs_path(path) -> FCSFile:
 
 def merge_files(files: list[FCSFile], file_col: str = "FileName") -> pd.DataFrame:
     """Row-bind events, tagging source file. Pure pandas."""
+    if len({f.name for f in files}) != len(files):
+        raise ValueError("Duplicate FCS file names.")
     parts = []
     for f in files:
+        if f.events.empty or set(f.events.columns) != set(files[0].events.columns):
+            raise ValueError(f"Empty file or inconsistent marker panel in {f.name}")
+        if {file_col, "EventIndex", "SampleID", "DonorID", "Batch", "Group"} & set(f.events):
+            raise ValueError(f"Marker name conflicts with metadata in {f.name}")
         d = f.events.copy()
+        d["EventIndex"] = np.arange(len(d))
         d[file_col] = f.name
         parts.append(d)
     return pd.concat(parts, ignore_index=True)
+
+
+def sample_events(frame: pd.DataFrame, cap: int, seed: int) -> pd.DataFrame:
+    """Proportional allocation by FCS file, reserving one event per file."""
+    if cap >= len(frame):
+        return frame
+    groups = frame.groupby("FileName", sort=False).indices
+    if cap < len(groups):
+        raise ValueError("Fast cap must allow at least one event per file.")
+    remaining = np.array([len(g) - 1 for g in groups.values()])
+    quotas = remaining * (cap - len(groups)) / remaining.sum()
+    sizes = 1 + np.floor(quotas).astype(int)
+    sizes[np.argsort(-(quotas % 1), kind="stable")[:cap - sizes.sum()]] += 1
+    rng = np.random.default_rng(seed)
+    indices = [rng.choice(g, n, replace=False) for g, n in zip(groups.values(), sizes)]
+    return frame.iloc[np.sort(np.concatenate(indices))].reset_index(drop=True)

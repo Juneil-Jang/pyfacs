@@ -23,7 +23,7 @@ def main() -> int:
     env["STREAMLIT_BROWSER_GATHER_USAGE_STATS"] = "false"
     proc = subprocess.Popen(
         [sys.executable, "-m", "streamlit", "run", str(_app_path()),
-         "--server.headless", "true", "--server.port", str(PORT),
+         "--server.headless", "true", "--server.address", "127.0.0.1", "--server.port", str(PORT),
          "--browser.gatherUsageStats", "false"],
         env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )

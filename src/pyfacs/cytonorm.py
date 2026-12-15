@@ -1,14 +1,7 @@
-"""CytoNorm-style batch correction, pure Python (no R needed).
+"""Experimental quantile mapping with pooled targets and frozen batch-specific knots.
 
-Mirrors the original R pipeline's self-alignment mode:
-  train: cluster cells (KMeans ~ FlowSOM metaclusters) on a subsample,
-         per (cluster, marker, batch) learn quantile mapping to the
-         cross-batch goal quantiles ("mean", like CytoNorm default);
-  apply: assign each cell to the nearest centroid, piecewise-linear
-         quantile map per marker (np.interp instead of R splines —
-         monotonic by construction, no overshoot).
-
-Reference-based mode: pass train_mask to learn only on control cells.
+MiniBatchKMeans and linear interpolation differ from the published CytoNorm
+implementation. Fit on designated shared controls or explicitly on all events.
 """
 
 from __future__ import annotations
@@ -35,6 +28,8 @@ class QuantileCytoNorm:
             train_mask: np.ndarray | None = None):
         from sklearn.cluster import MiniBatchKMeans
 
+        self.goal_.clear()
+        self.per_batch_.clear()
         self.markers_ = list(markers)
         X = df[markers].to_numpy(dtype=float)
         b = batches.to_numpy().astype(str)
@@ -46,7 +41,10 @@ class QuantileCytoNorm:
         rng = np.random.default_rng(self.seed)
         if len(tX) > self.max_train_cells:
             ii = rng.choice(len(tX), self.max_train_cells, replace=False)
-            tX = tX[ii]
+            tX, tb = tX[ii], tb[ii]
+        self.training_counts_ = {bb: int((tb == bb).sum()) for bb in self.batches_}
+        if min(self.training_counts_.values()) < 5:
+            raise ValueError("Training requires at least five events in every batch.")
         km = MiniBatchKMeans(n_clusters=self.n_clusters, random_state=self.seed,
                              n_init=10, batch_size=4096)
         tlab = km.fit_predict(tX)
@@ -57,7 +55,7 @@ class QuantileCytoNorm:
             tlab = km.fit_predict(tX)
         self.centroids_ = km.cluster_centers_
         # quantiles per (cluster, marker): goal + per-batch (on train cells)
-        for c in range(self.n_clusters):
+        for c in range(len(self.centroids_)):
             m = tlab == c
             if m.sum() < 10:
                 continue
@@ -90,25 +88,36 @@ class QuantileCytoNorm:
     def transform(self, df: pd.DataFrame, batches: pd.Series) -> pd.DataFrame:
         X = df[self.markers_].to_numpy(dtype=float)
         b = batches.to_numpy().astype(str)
+        if set(b) - set(self.batches_):
+            raise ValueError("Untrained batch in target data.")
+        self.audit_ = []
         lab = self._assign(X)
         out = X.copy()
-        for c in range(self.n_clusters):
+        for c in range(len(self.centroids_)):
             m = lab == c
             if not m.any():
                 continue
             for mk_i, mk in enumerate(self.markers_):
                 goal = self.goal_.get((c, mk))
-                if goal is None:
-                    continue
                 for bb in self.batches_:
                     mb = m & (b == bb)
-                    if mb.sum() < 5:
+                    if not mb.any():
                         continue
-                    # batch quantiles from ALL cells (CytoNorm.normalize
-                    # semantics); goal splines stay as learned on train.
-                    bq = np.quantile(X[mb][:, mk_i], self.qs_)
-                    out[mb, mk_i] = np.interp(X[mb, mk_i], bq, goal,
-                                             left=goal[0], right=goal[-1])
+                    values = X[mb, mk_i]
+                    bq = self.per_batch_.get((c, mk, bb))
+                    row = dict(Cluster=c, Marker=mk, Batch=bb, Events=len(values),
+                               OutsideRange=0, Status="Applied")
+                    self.audit_.append(row)
+                    if bq is None or goal is None or bq[-1] == bq[0]:
+                        row["Status"] = "Unchanged (sparse or constant training values)"
+                        continue
+                    # Tied source quantiles share one target, the mean of their goals.
+                    x, start, counts = np.unique(bq, return_index=True, return_counts=True)
+                    y = np.add.reduceat(goal, start) / counts
+                    outside = (values < x[0]) | (values > x[-1])
+                    row["OutsideRange"] = int(outside.sum())
+                    # Extend the endpoint offset, avoiding clipping entire tails.
+                    out[mb, mk_i] = np.interp(values, x, y) + (values - values.clip(x[0], x[-1]))
         res = df.copy()
         res[self.markers_] = out
         return res

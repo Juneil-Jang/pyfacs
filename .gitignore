@@ -18,3 +18,4 @@ output/
 data/
 metadata/
 *.fcs
+/working/

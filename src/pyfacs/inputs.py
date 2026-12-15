@@ -28,71 +28,88 @@ def resolve_data_dir(data_dir: str | Path) -> list[Path]:
     return sorted(files, key=lambda f: f.name)
 
 
-def _match_filenames(csv_names: pd.Series, actual: list[str]) -> pd.Series:
-    """Map CSV FileName entries to actual file names (exact, then stem)."""
-    actual_set = set(actual)
-    stems = {Path(a).stem: a for a in actual}
-    return csv_names.map(
-        lambda n: n if n in actual_set else stems.get(Path(str(n)).stem))
-
-
 def load_sample_table(meta_dir: str | Path, filenames: list[str]) -> pd.DataFrame | None:
-    """Preload Group/Batch from metadata/sample.details.csv if present.
-
-    Returns DataFrame[FileName, Group, Batch] aligned to `filenames`,
-    or None when the CSV is absent. Unknown files default to Group=A/Batch=1.
-    """
-    p = Path(meta_dir).expanduser()
-    csv = p / "sample.details.csv"
+    """One row per input. Never infer experimental groups or donors."""
+    csv = Path(meta_dir).expanduser() / "sample.details.csv"
     if not csv.is_file():
         return None
-    df = pd.read_csv(csv)
-    for col in ("FileName", "Group", "Batch"):
-        if col not in df.columns:
-            raise ValueError(f"sample.details.csv needs column '{col}'")
-    df["FileName"] = _match_filenames(df["FileName"].astype(str), filenames)
-    df = df.dropna(subset=["FileName"]).drop_duplicates("FileName")
-    base = pd.DataFrame({"FileName": filenames})
-    out = base.merge(df[["FileName", "Group", "Batch"]], on="FileName", how="left")
-
-    def _str_default(v, default):
-        if pd.isna(v):
-            return default
-        if isinstance(v, float) and v.is_integer():
-            return str(int(v))
-        return str(v)
-
-    out["Group"] = out["Group"].map(lambda v: _str_default(v, "A"))
-    out["Batch"] = out["Batch"].map(lambda v: _str_default(v, "1"))
+    df = pd.read_csv(csv, dtype=str, keep_default_na=False)
+    df.columns = df.columns.str.strip()
+    df = df.rename(columns={"Sample": "SampleID", "Donor": "DonorID",
+                            "Cells per sample": "ExpectedCellCount"})
+    if "FileName" not in df or not df.columns.is_unique:
+        raise ValueError("Expected FileName and unique metadata columns including aliases.")
+    for col in df:
+        df[col] = df[col].str.strip().replace("", None)
+    if df.FileName.isna().any():
+        raise ValueError("Missing FileName in metadata.")
+    stems = {Path(a).stem: a for a in filenames}
+    if len(stems) != len(filenames):
+        raise ValueError("Duplicate or ambiguous FCS file names.")
+    actual = set(filenames)
+    matched = df.FileName.map(
+        lambda name: name if name in actual else stems.get(re.sub(r"(?i)[.]fcs$", "", name)))
+    unused = df.loc[matched.isna(), "FileName"].tolist()
+    df["FileName"] = matched
+    df = df.dropna(subset=["FileName"])
+    duplicates = df.FileName[df.FileName.duplicated()].tolist()
+    if duplicates:
+        raise ValueError(f"Duplicate metadata rows for {duplicates}")
+    out = pd.DataFrame({"FileName": filenames}).merge(df, how="left", on="FileName", validate="1:1")
+    for col in ("SampleID", "DonorID", "Group", "Batch"):
+        if col not in out:
+            out[col] = None
+    out.attrs["unused"] = unused
     return out
 
 
 def _norm_channel(name: str) -> str:
     """Prefix-insensitive key: 'FJComp-APC-A' and 'Comp-APC-A' -> 'apc-a'."""
     n = name.lower().strip()
-    return n.split("-", 1)[-1] if "-" in n else n
+    return re.sub(r"^(?:fjcomp|comp)-", "", n)
 
 
-def apply_channel_labels(events: pd.DataFrame, fcs_labels: dict, mmap: dict) -> pd.DataFrame:
-    """Rename channels -> marker names.
+def _channel_info(channel, embedded, normed):
+    key = _norm_channel(channel)
+    mapped = normed.get(key)
+    label = mapped or embedded or channel
+    conflict = bool(mapped and embedded and embedded.casefold() not in
+                    {channel.casefold(), mapped.casefold()})
+    technical = bool(re.match(r"^(?:fsc|ssc|time|event[ _-]*length)(?:[-_ ]|$)", key))
+    return dict(Detector=channel, Embedded=embedded, CSV=mapped, Marker=label,
+                Technical=technical, Conflict=conflict)
 
-    Priority: exact CSV hit, then prefix-insensitive CSV hit,
-    then FCS-embedded label, then raw channel.
-    """
-    exact = {k.lower(): v for k, v in mmap.items()}
+
+def apply_channel_labels(events, fcs_labels, mmap, audit=None):
     normed = {_norm_channel(k): v for k, v in mmap.items()}
-    out = []
-    for c in events.columns:
-        cl = str(c).lower()
-        if cl in exact:
-            out.append(exact[cl])
-        elif _norm_channel(str(c)) in normed:
-            out.append(normed[_norm_channel(str(c))])
-        else:
-            out.append(fcs_labels.get(str(c), str(c)))
-    df = events.copy()
-    df.columns = out
-    return df
+    rows = [_channel_info(c, fcs_labels.get(c), normed) for c in events]
+    labels = [r["Marker"] for r in rows]
+    if len(set(m.casefold() for m in labels)) != len(labels):
+        raise ValueError(f"Duplicate marker after channel mapping: {labels}")
+    if audit is not None:
+        audit.extend(rows)
+    return events.set_axis(labels, axis=1)
+
+
+def prepare_panel(files, mmap):
+    """Audit each detector before concatenating files. Keep technical data for traceability."""
+    rows = []
+    for f in files:
+        audit = []
+        f.events = apply_channel_labels(f.events, f.markers, mmap, audit)
+        panel = {_norm_channel(r["Detector"]): r["Marker"] for r in audit}
+        if len(panel) != len(audit):
+            raise ValueError(f"Ambiguous raw and compensated detectors in {f.name}")
+        if f is files[0]:
+            first = panel
+            markers = [r["Marker"] for r in audit if not r["Technical"]]
+        if panel != first:
+            raise ValueError(f"Inconsistent detector/marker panel in {f.name}")
+        rows.extend(dict(FileName=f.name, **r) for r in audit)
+    unused = [c for c in mmap if _norm_channel(c) not in first]
+    if unused:
+        raise ValueError(f"CSV detectors missing in FCS panel: {unused}")
+    return pd.DataFrame(rows), markers
 
 
 def load_marker_map(*dirs: str | Path) -> dict:
@@ -105,17 +122,21 @@ def load_marker_map(*dirs: str | Path) -> dict:
         p = Path(d).expanduser()
         if not p.is_dir():
             continue
-        cands = sorted(p.glob("*MARKERS*.csv")) + sorted(p.glob("*markers*.csv"))
-        for cand in cands:
-            try:
-                df = pd.read_csv(cand)
-            except Exception:
-                continue
-            norm = {c.lower().strip(): c for c in df.columns}
-            ch = norm.get("channel", norm.get("channel name"))
-            mk = norm.get("marker", norm.get("markers"))
-            if ch and mk:
-                return dict(zip(df[ch].astype(str), df[mk].astype(str)))
+        cands = [f for f in p.iterdir() if re.search(r"markers.*[.]csv$", f.name, re.I)]
+        if not cands:
+            continue
+        if len(cands) > 1:
+            raise ValueError(f"Multiple marker maps in {p}. Select a folder with one CSV.")
+        df = pd.read_csv(cands[0], dtype=str, keep_default_na=False)
+        norm = {c.lower().strip(): c for c in df.columns}
+        ch = norm.get("channel", norm.get("channel name"))
+        mk = norm.get("marker", norm.get("markers"))
+        if not ch or not mk or df.empty:
+            raise ValueError("Marker CSV needs Channel and Marker columns and data.")
+        keys = df[ch].map(_norm_channel)
+        if keys.duplicated().any() or keys.eq("").any() or df[mk].str.strip().eq("").any():
+            raise ValueError("Marker CSV has missing values or conflicting detectors.")
+        return dict(zip(df[ch].str.strip(), df[mk].str.strip()))
     return {}
 
 

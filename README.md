@@ -1,207 +1,205 @@
-# PyFACS — minimal-dependency FACS analysis
+# PyFACS 0.3.0
 
-Local-only Streamlit app. No data leaves the machine. No FlowJo needed.
-
-## Stack (no wheel reinvention)
-- FCS parse/transform: `FlowKit` (+ `flowio/flowutils`)
-- Analysis: `scanpy` / `anndata` (PCA, neighbors, Leiden, UMAP)
-- Batch correction: `QuantileCytoNorm` (in-house, default) or `harmonypy` (Harmony)
-- UI: `Streamlit` (local `streamlit run app.py`)
-
----
+PyFACS is a local Streamlit app for exploring prepared flow cytometry files. It
+uses FlowKit to read FCS and Scanpy for PCA, neighbours, Leiden and UMAP.
+Verify compensation, spectral unmixing, gating and upstream QC before import.
+The app reads the stored event values and applies an arcsinh transform.
 
 ## Installation
 
-### From PyPI (recommended once published)
-```bash
-pipx install pyfacs     # isolated app install, no venv management
-pyfacs                  # launches the app; extra args go to `streamlit run`
+Use Python 3.10–3.12 and this source checkout. The first install needs an
+internet connection. Run `RUN_pyfacs.bat` on Windows, `RUN_pyfacs.command`
+on macOS or `./run_pyfacs.sh` on Linux. The launcher installs into `.venv`
+and refreshes an older PyFACS environment on the first 0.3 launch.
 
-# or, inside an activated virtual environment:
-pip install pyfacs
-pyfacs                  # equivalently: python -m pyfacs
-```
-> Note: the PyPI package is published from `v0.1.0` onward; until the
-> first release is live, use the one-click launcher / source install below.
-
-### Easiest from source: one-click launcher (no terminal commands to memorize)
-Clone or download this repo, then double-click the launcher for your OS:
-
-| OS | Double-click | First run |
-|---|---|---|
-| Windows | `RUN_pyfacs.bat` | Finds Python 3.10–3.12, creates `.venv`, installs, opens the app |
-| macOS | `RUN_pyfacs.command` | Same (right-click → Open if Gatekeeper blocks it once) |
-| Linux | `./run_pyfacs.sh` | Same, from a terminal in this folder |
-
-Subsequent double-clicks skip installation and start the app directly
-(browser opens at http://localhost:8501). Close the launcher window to
-stop. The manual steps below do exactly what the launcher automates.
-
-### Prerequisites
-- **Python 3.10 – 3.12** (3.13+ is not supported yet: some wheels in the
-  scanpy stack are not published for it). Check with `python --version`
-  (Windows: `py -3.11 --version` if `python` points elsewhere).
-- Internet access for the first `pip install` (downloads the scanpy stack,
-  a few hundred MB). Everything runs locally afterwards.
-- Memory: Fast mode (default) subsamples to 100k cells and runs on a
-  typical laptop. Solid mode uses **all** cells, so RAM scales with your
-  cell count.
-
-### Steps (Windows / macOS / Linux)
+For manual setup, run these commands from the repository root. On Windows
+activate the environment with `.venv\Scripts\Activate.ps1` in PowerShell or
+`.venv\Scripts\activate.bat` in cmd.
 
 ```bash
-git clone https://github.com/Juneil-Jang/pyfacs.git
-cd pyfacs
-
-# 1) Create and activate a virtual environment
 python -m venv .venv
-
-#    macOS / Linux:
-source .venv/bin/activate
-#    Windows (PowerShell):
-.venv\Scripts\Activate.ps1
-#    Windows (cmd.exe):
-.venv\Scripts\activate.bat
-
-# 2) Install PyFACS in editable mode
-pip install -e .
-#    (add `python -m pip install --upgrade pip` first if pip is old)
-
-# 3) Sanity-check the install
-python -c "import pyfacs, streamlit, scanpy; print('ok')"
-streamlit --version
+source .venv/bin/activate  # macOS or Linux
+python -m pip install --upgrade pip
+python -m pip install -c constraints.txt -e .
+pyfacs --version
+pyfacs
 ```
 
-Notes:
-- Always re-activate `.venv` in a new terminal before running the app.
-- On Windows, if `pip install` fails while *building* a package, install
-  the [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-  once (keep the default C++ workload) and retry. Most packages install
-  from prebuilt wheels, so this is rarely needed.
-- `harmonypy` is pinned to `>=0.1.0,<0.2` on purpose: harmonypy 2.x ships
-  no Windows wheels. The 0.1.0 pure-Python wheel works on all three OSes.
-- Dev/test extras: `pip install -e ".[dev]"` (adds pytest).
+Open http://localhost:8501. Use `pyfacs --server.port 8502` for another port
+and Ctrl+C to stop. The launcher sets BLAS, OpenMP and Numba to one thread.
+Keep the installed versions with each analysis. The constraints file pins the
+main scientific stack, and the run log captures the full environment.
 
-### Updating
+## Load files and check the experiment
+
+1. Choose a local data folder or upload FCS files. Files must have distinct
+   names and consistent detector panels. Use the metadata folder field to
+   select the directory containing optional CSVs.
+2. Check `sample.details.csv`. Match each `FileName` with or without the FCS
+   extension. Supply `SampleID`, `DonorID`, `Group`, `Batch` and optionally
+   `ExpectedCellCount`. The aliases `Sample`, `Donor` and `Cells per sample`
+   are accepted. Review unmatched rows and count discrepancies. Missing
+   identities stay empty. Supply missing values in the editable table.
+3. Review the detector table. An optional `*MARKERS*.csv` with `Channel` and
+   `Marker` overrides embedded labels. The app checks the metadata folder
+   first, then the data folder. For uploads, use **Marker CSV folder** to
+   specify a separate map folder when needed. This explicit choice takes
+   precedence over the metadata folder. Only the `Comp-` and `FJComp-` prefixes
+   are ignored for matching. Resolve duplicate labels, conflicting detector
+   maps or inconsistent panels before running. The initial selection omits
+   FSC, SSC, Time and Event Length. Select at least two finite markers.
+
+## Choose settings and run
+
+- **Cofactor**. Enter a positive value or explicitly accept a suggestion.
+  Compare the transformed distributions with your protocol. The suggestion
+  maximizes a two-group separation score across markers on up to 20,000
+  events with seed 42. Even a single peak can split. This score cannot
+  establish a biological threshold or choose the most valid clustering.
+- **Fast**. A seeded preview reserves one event per file then allocates
+  the remaining capacity proportionally. The default cap is 100,000 events.
+  Both modes load the full input in memory.
+- **Solid**. Analyze every event. Record the seed (default 42), marker order,
+  cofactor and Leiden resolution (default 0.3). The app uses up to 20 PCs
+  and 15 neighbours. Repeatability depends on the software and platform.
+- **Clusters**. Size merging defaults to 0%. If enabled, small clusters
+  join the nearest sufficiently large cluster by marker medians. Original
+  IDs remain available. A signature lists up to three markers with median
+  z-score above 1 across clusters. “High” describes relative expression.
+  Matching signatures leave cluster IDs distinct.
+- **Correction**. Start with `None`. Review batch and group counts. A single
+  batch skips correction. Incomplete or rank-deficient designs block
+  self-alignment. An imbalance warning calls for review even at full rank.
+  Harmony changes PCs only. Experimental QuantileCytoNorm uses MiniBatchKMeans
+  and piecewise linear quantile mapping. It differs from R CytoNorm.
+  Designate shared controls in every batch to freeze mappings on those files
+  (up to 200,000 training events). Otherwise training uses analyzed events
+  subject to the same cap and assumes comparable population composition.
+  Reference alignment cannot resolve confounding in the study design.
+
+Choose **Run analysis**. Inspect same-batch neighbour fractions against the
+random mixing expectation on the same sample of up to 6,000 events. Marker
+EMD uses up to 20,000 events. Only marker correction produces post-EMD.
+Better mixing alone cannot show whether group differences were preserved.
+
+## Save and interpret the results
+
+Select **Save full bundle to folder** and choose a new directory. Treat
+exports as sensitive because they include sample identities and file names.
+
+| Location | Contents |
+|---|---|
+| `0_Project/` | Input sizes and SHA-256 hashes, edited metadata, detector mapping, software versions |
+| `1_Prep/` | Input and analyzed counts per file, cofactor scores, distributions, available pre-EMD |
+| `2_Alignment/` | Batch QC, UMAPs and applicable mapping audit and post-EMD |
+| `3_Clustering/` | Event assignments, crosswalk, counts, proportions, medians, signatures, donor coverage and PNGs |
+| `analysis_log.json` | Settings and hash, requested and applied correction, design status and QC. Written last |
+
+Join `Cell_assignments.csv.gz` to the original events using `FileName` and
+zero-based `EventIndex`. File percentages use analyzed events within each file.
+Cluster frequencies use all analyzed events. Largest donor share uses the
+cluster total. Unknown donors suppress donor summaries. Reference files
+remain in the analysis and have a `Reference` flag. UMAP plots display at
+most 50,000 events. Use independent biological units for downstream inference.
+
+## Compare saved analyses
+
+Choose **Compare analyses** in the sidebar and enter two or more distinct
+local result folders, one per line. Each must contain a complete PyFACS
+0.2 or 0.3 export with the same original FCS names and SHA-256 digests.
+Choose **Load and verify**. Changing paths requires another load. If files
+change at an existing path, reload before exporting.
+
+- **Overview** shows settings and all pairs. Solid runs must match every
+  event. Fast runs use their intersection, with both original totals shown.
+  Version 0.3 writes an additional digest of the saved assignment file.
+  Legacy exports are checked against counts and the original metadata.
+- **Cluster correspondence** shows shared counts, retention (source
+  denominator), purity (target denominator) and a flow plot. Both panels of
+  the common embedding use source coordinates. Select the source, target
+  and cluster at the top of the page.
+- **Sensitivity** displays an optional completed sweep. Changes in the
+  random seed include all stochastic parts of fitting. The QC sample seed
+  stays at 42. PCA uses the Scanpy default random state.
+- **Donor robustness** excludes references. Multiple study samples or
+  different group/batch strata per donor disable pooled donor effects.
+  Two groups are compared in sorted order, second minus first. Estimates
+  use equal donor weights and an additive batch adjustment. The diagnostic
+  shows how much the estimated contrast changes when each donor is removed.
+- **Batch assessment** separates changes in cluster proportions from
+  changes in markers at fixed membership. The latter use uncorrected
+  clusters at the same cofactor. The within-batch rank correlation requires
+  at least three donors. MAD is the median absolute deviation of donor
+  medians. A change in variation can have several causes.
+- **Population explorer** highlights the selected event IDs in every
+  embedding. Check both retention and purity when a population disappears
+  into a larger cluster. The optional FCS folder enables raw distributions
+  and marker-profile rank correlations on the common arcsinh scale of 7,000.
+- **Export** writes an offline HTML report, figures, CSVs and settings in
+  a new directory. Document the selected analysis and rationale or leave
+  the decision open. Reports may contain sensitive identifiers.
+
+### Run a sensitivity sweep
+
+Select one **Solid** study-only bundle with no size merging, its original
+FCS directory and a new output directory under **Run sweep**. The sweep
+uses the saved panel and metadata. Choose eligible corrections or clear
+both for a study without complete group/batch information. Quantile
+correction uses self-alignment. This grid excludes reference designs.
+
+The standard grid uses cofactors 50, 150, 500, 1,500, 3,000, 6,000 and
+7,000 at seed 42 and resolution 0.3. At 50 and 7,000 it adds seeds 7, 21,
+84 and 2026 and resolutions 0.2 and 0.5 independently. Each method uses
+15 graphs for 19 conditions. Enabling both corrections gives 57 conditions.
+Deep validation adds two uncorrected reclusterings per donor, scoring only
+the retained events. These sensitivity runs are dependent observations.
+
+For a local checkout, the same grid can run outside the UI with the
+following example. Choose a worker count that fits memory. Each worker
+loads the full study. Omit `--deep` for the standard grid.
+
 ```bash
-git pull
-pip install -e .
+python tests/run_sweep.py saved_run data working/sweep --workers 2 --deep
 ```
 
----
+To review results, include the source bundle in **Compare analyses** and
+supply the original FCS directory and completed sweep directory. Use
+**Load and verify** to recompute summaries without reclustering. The sweep
+omits UMAP and individual plots. Each graph has a compact NumPy archive
+and a completion record. Keep the full output directory together.
 
-## Usage
-
-### 1. Run the app
-Installed from PyPI: just run `pyfacs` (or `python -m pyfacs`) anywhere.
-
-From a source checkout (with `.venv` activated):
-```bash
-pyfacs                  # installed console command, preferred
-# equivalents:
-streamlit run app.py    # repo-root shim -> src/pyfacs/app.py
-./run_pyfacs.sh         # Linux one-click launcher (see Installation)
-```
-
-Your browser opens http://localhost:8501 (if port 8501 is busy:
-`streamlit run app.py --server.port 8502`). Stop with `Ctrl+C`.
-All computation and file access happen on **this machine only**.
-
-### 2. Prepare experiment data
-```
-<experiment>/
-├── data/      <- *.fcs files (.FCS also works)
-└── metadata/  <- optional CSVs (see below)
-```
-
-- `data/` — your FCS files. `ORIGINAL MARKERS.csv` may also live here.
-- `metadata/sample.details.csv` (optional) — preloaded if present.
-  Required columns: `FileName`, `Group`, `Batch`. `FileName` must match
-  the `.fcs` file name (extension included; stem-only also matches).
-  Unknown files default to Group `A` / Batch `1`.
-- `metadata/*MARKERS*.csv` (optional) — channel→marker renaming.
-  Required columns: `Channel` (or `Channel name`) and `Marker`
-  (or `markers`), case-insensitive. Searched in `metadata/` first, then
-  `data/`. Without it, marker names embedded in the FCS files are used.
-
-If the CSVs are missing or wrong you can still proceed: edit
-Group/Batch directly in the in-app table (`FileName` cannot be renamed).
-
-### 3. Configure (left sidebar)
-- **Mode**
-  - *Fast (quick look)* — default. Random subsample capped at
-    **100,000 cells** (adjustable), quick exploratory look.
-  - *Solid (reproducible)* — all cells, seed locked (default 42),
-    single-threaded. Same input + params → same clusters/UMAP, and
-    `analysis_log.json` records a parameter hash.
-- **Auto cofactor** (on by default) — data-driven arcsinh cofactor from
-  peak separation. Uncheck to set manually (default 150).
-- **Leiden resolution** — 0.2–2.0, default 0.3 (lower = fewer clusters).
-- **Merge clusters smaller than (%)** — clusters below this fraction are
-  absorbed into same-signature neighbours (default 1%).
-- **Batch correction** — on by default.
-  - Method: *QuantileCytoNorm* (default) or *Harmony*.
-  - *Reference FileNames* (optional, comma-separated): train the
-    correction on specific control files (`FileName` must match exactly).
-    Leave empty for self-alignment on all cells.
-
-### 4. Load data
-- **Data folder** — type the path to your experiment's `data/` folder
-  (relative to where you launched Streamlit, or absolute; `~` works),
-  e.g. in this workspace layout `../Spectre/data`.
-- **Upload files** — drag & drop `.fcs` files in the browser instead.
-
-Then set the optional `metadata/` folder path (default `metadata`).
-Parsing uses FlowKit and is cached, so changing parameters does not
-re-read the files. There is **no Run button**: once inputs are valid the
-pipeline computes automatically — just wait for the spinner to finish.
-
-### 5. Batch guardrails
-- 1 batch → correction is skipped automatically.
-- Batch fully confounded with Group → correction is **BLOCKED** with an
-  explanation (it would erase the biology). Fix the metadata or uncheck
-  *Run batch correction*.
-- Otherwise correction runs; a pre-correction per-marker EMD table
-  (higher = bigger batch shift) and a kNN same-batch mixing metric
-  (before → after) are shown for QC.
-
-### 6. Results and saving
-The page shows, in order: pre-correction QC (EMD), marker distributions
-(1_Prep), pre/post-correction UMAPs (2_Alignment), cluster identities,
-z-score heatmap, marker UMAPs and per-sample proportions (3_Clustering).
-
-**Save full bundle to folder** writes `Output_pyfacs_YYYY-MM-DD_HH-MM/`
-(adjustable path) containing `1_Prep/`, `2_Alignment/`, `3_Clustering/`
-PNGs/CSVs plus `analysis_log.json`. Individual CSV/log downloads are
-also available at the bottom.
-
----
+The 80% bidirectional overlap and 20% split/merge flags are exploratory.
+The best Jaccard match can change with granularity. See all edges, ties,
+sample denominators and seed stability before interpreting a population.
+The app performs no hypothesis tests or automatic optimization by group
+separation. See the [Sprint 2 validation notes](docs/SPRINT2_VALIDATION_REPORT.md).
 
 ## Tests
+
 ```bash
-pip install -e ".[dev]"   # once, inside .venv
-python -m pytest -q      # 22 tests, synthetic data only (no FCS needed)
+python -m pip install -c constraints.txt -e ".[dev]"
+python -m pytest -q
+python tests/smoke_app.py
 ```
-CI runs the same suite on GitHub Actions for
-Windows/macOS/Linux × Python 3.10/3.11/3.12.
 
-Headless end-to-end (this workspace layout only, real data):
-`tests/e2e_real_data.py` reads `../Spectre/data` + `../Spectre/metadata`.
+The CI matrix exercises synthetic inputs on Linux, macOS and Windows for
+each supported Python version. The smoke check uses loopback port 8799.
+Local regression scripts require the matching private experiment under
+`../Spectre/`. Run each configuration twice into new directories.
 
----
+```bash
+for code in A B C D E F; do
+  for repeat in 1 2; do
+    python tests/e2e_real_data.py "$code" "working/runs/$code$repeat"
+  done
+done
+python tests/verify_repeats.py working/runs working/repeats
+python tests/compare_methods.py working/spectre-comparison
+```
 
-## Troubleshooting
-| Symptom | Fix |
-|---|---|
-| `ModuleNotFoundError: No module named 'pyfacs'` | Activate `.venv` and run `pip install -e .` inside the `pyfacs` folder |
-| `requires-python` / no matching distribution | Use Python 3.10–3.12; recreate `.venv` with that interpreter |
-| "Folder not found" / "No .fcs files in …" | Path is relative to where `streamlit run` was launched — use an absolute path or the *Upload files* mode |
-| "Reference files not found" | Names must match `FileName` exactly (comma-separated) |
-| "Batch correction BLOCKED" | Batch is fully confounded with Group — fix metadata or uncheck correction |
-| Port 8501 already in use | `streamlit run app.py --server.port 8502` |
-| Windows: pip fails building a package | Install Microsoft C++ Build Tools once, then retry |
-
----
+Pairs A/B, C/D and E/F use cofactors 50 and 7,000 with no correction,
+QuantileCytoNorm and Harmony respectively. The archive comparison uses
+all events, standardized markers and 10 PCs. Keep it separate from app QC.
 
 ## Releasing (maintainers)
 Publishing uses [Trusted Publishing](https://docs.pypi.org/trusted-publishers/)
