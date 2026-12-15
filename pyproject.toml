@@ -3,13 +3,12 @@ name = "pyfacs"
 version = "0.3.1"
 description = "Local cytometry analysis with traceable event, donor and batch QC"
 readme = "README.md"
-license = {text = "MIT"}
+license = "MIT"
 authors = [{name = "Juneil Jang"}]
 keywords = ["facs", "flow-cytometry", "streamlit", "scanpy", "cytometry"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Science/Research",
-  "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.10",
@@ -48,7 +47,7 @@ dev = ["pytest>=7"]
 pyfacs = "pyfacs.cli:main"
 
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
