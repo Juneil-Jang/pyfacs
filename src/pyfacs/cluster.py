@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -14,6 +16,19 @@ def build_anndata(df: pd.DataFrame, marker_cols: list[str], obs: pd.DataFrame):
     observations.index = observations.index.astype(str)
     return ad.AnnData(X=X, obs=observations,
                       var=pd.DataFrame(index=marker_cols))
+
+
+def run_leiden(adata, resolution, seed, key_added):
+    import scanpy as sc
+
+    # Scanpy 1.11 warns even with the backend explicitly selected. Keep the
+    # original graph partitioning settings for both primary and alternate fits.
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore", category=FutureWarning, module=r"^pyfacs\.cluster$",
+            message=r"^In the future, the default backend for leiden will be igraph instead of leidenalg\.(?:\n|$)",
+        )
+        sc.tl.leiden(adata, flavor="leidenalg", resolution=resolution, random_state=seed, key_added=key_added)
 
 
 def run_pipeline(
@@ -43,7 +58,7 @@ def run_pipeline(
         return adata
     sc.pp.neighbors(adata, n_neighbors=n_neighbors, use_rep=rep, random_state=seed)
     if do_cluster:
-        sc.tl.leiden(adata, flavor="leidenalg", resolution=resolution, random_state=seed, key_added="cluster")
+        run_leiden(adata, resolution, seed, "cluster")
     if embedding:
         sc.tl.umap(adata, random_state=seed)
     return adata

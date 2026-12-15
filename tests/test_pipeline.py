@@ -39,6 +39,24 @@ def test_fast_path_no_harmony():
     assert "X_umap" in adata.obsm and "cluster" in adata.obs
 
 
+def test_leiden_backend_and_warning_scope(monkeypatch):
+    import warnings
+    import scanpy as sc
+    from pyfacs.cluster import run_leiden
+
+    def leiden(adata, **kwargs):
+        assert kwargs == dict(flavor="leidenalg", resolution=.2, random_state=7, key_added="alternate")
+        warnings.warn("In the future, the default backend for leiden will be igraph instead of leidenalg.",
+                      FutureWarning, stacklevel=2)
+        warnings.warn("Unrelated future change", FutureWarning, stacklevel=2)
+
+    monkeypatch.setattr(sc.tl, "leiden", leiden)
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        run_leiden(None, .2, 7, "alternate")
+    assert [str(w.message) for w in seen] == ["Unrelated future change"]
+
+
 def test_harmony_reduces_pca_batch_shift():
     cell, markers = make_synthetic()
     cell = arcsinh_transform(cell, markers, cofactor=150.0)

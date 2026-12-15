@@ -6,7 +6,7 @@ import pandas as pd
 
 from .annotate import cluster_tables, finalize_clusters
 from .batch import batch_confusion_warning, design_qc, emd_per_marker, knn_batch_rate
-from .cluster import build_anndata, run_pipeline
+from .cluster import build_anndata, run_leiden, run_pipeline
 from .cytonorm import QuantileCytoNorm
 from .fcs_io import sample_events
 from .repro import set_global_seed
@@ -113,9 +113,8 @@ def analyze(events, meta, markers, *, cofactor, resolution=0.3, seed=42, fast_ca
         obs[["UMAP1", "UMAP2"]] = adata.obsm["X_umap"]
     alternatives = {}
     if resolutions:
-        import scanpy as sc
         for r in resolutions:
-            sc.tl.leiden(adata, flavor="leidenalg", resolution=r, random_state=seed, key_added="alternate")
+            run_leiden(adata, r, seed, "alternate")
             alternatives[r] = adata.obs["alternate"].astype(str).reset_index(drop=True)
     counts, proportions, summary = cluster_tables(obs)
     summary["Signature"] = summary.index.map(labels)

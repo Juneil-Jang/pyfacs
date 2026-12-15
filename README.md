@@ -1,4 +1,4 @@
-# PyFACS 0.3.0
+# PyFACS 0.3.1
 
 PyFACS is a local Streamlit app for exploring prepared flow cytometry files. It
 uses FlowKit to read FCS and Scanpy for PCA, neighbours, Leiden and UMAP.
@@ -10,7 +10,10 @@ The app reads the stored event values and applies an arcsinh transform.
 Use Python 3.10–3.12 and this source checkout. The first install needs an
 internet connection. Run `RUN_pyfacs.bat` on Windows, `RUN_pyfacs.command`
 on macOS or `./run_pyfacs.sh` on Linux. The launcher installs into `.venv`
-and refreshes an older PyFACS environment on the first 0.3 launch.
+and refreshes an older PyFACS environment on the first 0.3.1 launch.
+For a new environment the launcher tries the supported Python on PATH
+first (`python` on Windows, `python3` on macOS and Linux), then versioned
+interpreters from 3.12 down to 3.10.
 
 For manual setup, run these commands from the repository root. On Windows
 activate the environment with `.venv\Scripts\Activate.ps1` in PowerShell or
@@ -168,6 +171,17 @@ supply the original FCS directory and completed sweep directory. Use
 omits UMAP and individual plots. Each graph has a compact NumPy archive
 and a completion record. Keep the full output directory together.
 
+Version 0.3.1 records selected methods and the donor exclusion option in
+`plan.json`. Each result stores the SHA-256 of that file. Loading a sweep
+checks the full job list against the source donors, the saved plan digest
+and the expected resolutions. Restore the original files or rerun the
+sweep if the check fails. Keep the plan unchanged, including whitespace.
+
+For 0.3.0 sweeps the reader infers methods and donor exclusions from the
+remaining jobs. If an entire method or all donor exclusions were removed
+along with their plan entries, the original choices cannot be recovered
+from those files alone.
+
 The 80% bidirectional overlap and 20% split/merge flags are exploratory.
 The best Jaccard match can change with granularity. See all edges, ties,
 sample denominators and seed stability before interpreting a population.
@@ -180,10 +194,19 @@ separation. See the [Sprint 2 validation notes](docs/SPRINT2_VALIDATION_REPORT.m
 python -m pip install -c constraints.txt -e ".[dev]"
 python -m pytest -q
 python tests/smoke_app.py
+python tests/smoke_launcher.py
 ```
 
 The CI matrix exercises synthetic inputs on Linux, macOS and Windows for
 each supported Python version. The smoke check uses loopback port 8799.
+The launcher check creates a temporary copy in a path with spaces, installs
+with the platform's launch script and checks the Streamlit HTTP response.
+It then disables the pip index and restarts using the same environment.
+This check does not exercise desktop prompts or OS trust dialogs.
+
+Both primary and alternate Leiden fits explicitly use `leidenalg`. PyFACS
+filters only Scanpy's warning about the future default backend at this call.
+
 Local regression scripts require the matching private experiment under
 `../Spectre/`. Run each configuration twice into new directories.
 

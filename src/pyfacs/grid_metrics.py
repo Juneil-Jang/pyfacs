@@ -9,21 +9,45 @@ import pandas as pd
 from .compare import overlap
 from .donor import sample_ids
 from .repro import manifest_entry
+from .stability import ANCHORS, EXTRA_RESOLUTIONS, planned_jobs
 
 
 def read_grid(root, bundle):
     root = Path(root)
-    plan = json.loads((root / "plan.json").read_text(encoding="utf-8"))
+    contents = (root / "plan.json").read_bytes()
+    plan = json.loads(contents)
     if (bundle["log"]["params_hash"] != plan["source"] or plan["inputs"] != bundle["params"]["inputs"]
             or bundle["params"]["markers"] != plan["markers"]):
         raise ValueError("Grid was generated from a different source analysis.")
+    listed = plan.get("jobs")
+    if (not isinstance(listed, list) or not listed
+            or any(not isinstance(j, list) or len(j) != 4 or not isinstance(j[1], str) for j in listed)
+            or plan.get("qc_seed") != 42 or plan.get("extra_resolutions") != list(EXTRA_RESOLUTIONS)):
+        raise ValueError("Invalid sweep plan. Check the job list, QC seed and resolutions.")
+    if "methods" in plan or "deep" in plan:
+        methods, deep = plan.get("methods"), plan.get("deep")
+        digest = manifest_entry("plan", contents)["SHA256"]
+    else:
+        # v0.3.0 did not store the original options separately.
+        methods = list(dict.fromkeys(j[1] for j in listed))
+        deep = any(j[3] is not None for j in listed)
+        digest = None
+    expected = planned_jobs(bundle, deep, methods)
+    if listed != [list(job) for job in expected]:
+        raise ValueError("Incomplete or inconsistent sweep plan. Check all methods, seeds and donor exclusions.")
+    extra = {p.name for p in root.glob("run_*") if p.is_dir()} - {f"run_{i:03d}" for i in range(len(expected))}
+    if extra:
+        raise ValueError(f"Unexpected result folder outside the sweep plan: {min(extra)}.")
+
     runs, aux, quality = {}, {}, []
-    for i, (cf, method, seed, omitted) in enumerate(plan["jobs"]):
+    for i, (cf, method, seed, omitted) in enumerate(expected):
         path = root / f"run_{i:03d}"
         record = json.loads((path / "result.json").read_text(encoding="utf-8"))
+        if record.get("plan_sha256") != digest:
+            raise ValueError(f"Changed sweep plan or mismatched result in {path.name}.")
         p = record["params"]
         if (p["cofactor"], p["requested"], p["seed"], record["omitted"], p["qc_seed"],
-                p["markers"]) != (cf, method, seed, omitted, 42, plan["markers"]):
+                p["markers"], p["resolution"]) != (cf, method, seed, omitted, 42, plan["markers"], .3):
             raise ValueError("Mismatched sweep job.")
         data = path / "data.npz"
         if manifest_entry("data", data)["SHA256"] != record["data_sha256"]:
@@ -33,14 +57,24 @@ def read_grid(root, bundle):
         n = (bundle["rows"].DonorID != omitted).sum()
         quality.append(dict(Cofactor=cf, Requested=method, Seed=seed, Omitted=omitted, **record["qc"]))
         with np.load(data, allow_pickle=False) as arrays:
+            resolutions = ["0.3"]
+            required = []
             if seed == 42 and omitted is None:
-                aux[cf, method] = {k: arrays[k] for k in arrays if k in ("loadings", "pcs", "corrected")}
-            for k in ("0.3", "0.2", "0.5"):
-                if k in arrays:
-                    labels = arrays[k]
-                    if len(labels) != n or p["n_input"] != n:
-                        raise ValueError("Sweep event count mismatch.")
-                    runs[cf, method, seed, float(k), omitted] = labels
+                required.append("loadings")
+                if cf in ANCHORS:
+                    resolutions.extend(map(str, EXTRA_RESOLUTIONS))
+                    required.append("pcs")
+                    if method == "QuantileCytoNorm":
+                        required.append("corrected")
+            if sorted(arrays.files) != sorted(resolutions + required):
+                raise ValueError(f"Missing, duplicate or unexpected sweep arrays in {path.name}.")
+            if required:
+                aux[cf, method] = {k: arrays[k] for k in required}
+            for k in resolutions:
+                labels = arrays[k]
+                if labels.shape != (n,) or p["n_input"] != n:
+                    raise ValueError("Sweep event count mismatch.")
+                runs[cf, method, seed, float(k), omitted] = labels
     return runs, aux, pd.DataFrame(quality)
 
 

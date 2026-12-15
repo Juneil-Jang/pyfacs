@@ -21,8 +21,8 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -34,6 +34,9 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -c constraints.txt -e ".[dev]"
       - name: Run tests (synthetic data only; no real FCS files needed)
-        run: python -m pytest -q
+        run: python -m pytest -q -W "error:In the future, the default backend for leiden:FutureWarning"
       - name: Smoke test (bundled app serves HTTP)
         run: python tests/smoke_app.py
+      - name: Native launcher install and restart with pip index disabled
+        timeout-minutes: 13
+        run: python tests/smoke_launcher.py
